@@ -17,10 +17,15 @@ EXPECTED_SIZE = (1024, 1024)
 
 
 def png_dimensions(data: bytes) -> tuple[int, int]:
-    """Read width/height from a PNG IHDR chunk."""
-    if len(data) < 24 or not data.startswith(PNG_MAGIC):
+    """Read width/height from a PNG IHDR chunk, checking its shape first."""
+    if len(data) < 33 or not data.startswith(PNG_MAGIC):
         raise ValueError("entry.png is not a PNG file")
+    ihdr_length, ihdr_type = struct.unpack(">I4s", data[8:16])
+    if ihdr_type != b"IHDR" or ihdr_length != 13:
+        raise ValueError("entry.png has no well-formed IHDR chunk")
     width, height = struct.unpack(">II", data[16:24])
+    if width == 0 or height == 0:
+        raise ValueError("entry.png declares a zero dimension")
     return width, height
 
 
@@ -40,7 +45,14 @@ def main() -> int:
         raise ValueError(f"entry.png is {dimensions}, expected {EXPECTED_SIZE}")
 
     os.makedirs(output_dir, exist_ok=True)
-    shutil.copyfile(source, destination)
+    # Write via a sibling temp file, then rename, so a reader never sees a
+    # half-copied picture; verify the landed size before reporting success.
+    staging = destination + ".tmp"
+    shutil.copyfile(source, staging)
+    if os.path.getsize(staging) != len(data):
+        os.unlink(staging)
+        raise IOError("copied entry.png changed size in transit")
+    os.replace(staging, destination)
     print(f"wrote {destination} ({len(data)} bytes, {dimensions[0]}x{dimensions[1]})")
     return 0
 
